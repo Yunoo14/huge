@@ -18,15 +18,14 @@ class RegisterController extends Controller
 
     /**
      * Register page
-     * Show the register form, but redirect to main-page if user is already logged-in
+     * Show the register form. Only admins (account type 7) are allowed to create new users,
+     * everybody else gets redirected by Auth::checkAdminAuthentication().
      */
     public function index()
     {
-        if (LoginModel::isUserLoggedIn()) {
-            Redirect::home();
-        } else {
-            $this->View->render('register/index');
-        }
+        Auth::checkAdminAuthentication();
+
+        $this->View->render('register/index');
     }
 
     /**
@@ -35,10 +34,14 @@ class RegisterController extends Controller
      */
     public function register_action()
     {
+        // only admins are allowed to create new users
+        Auth::checkAdminAuthentication();
+
         $registration_successful = RegistrationModel::registerNewUser();
 
         if ($registration_successful) {
-            Redirect::to('login/index');
+            // back to the user list, the new user shows up there immediately
+            Redirect::to('admin/index');
         } else {
             Redirect::to('register/index');
         }
