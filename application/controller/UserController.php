@@ -28,7 +28,8 @@ class UserController extends Controller
             'user_email' => Session::get('user_email'),
             'user_gravatar_image_url' => Session::get('user_gravatar_image_url'),
             'user_avatar_file' => Session::get('user_avatar_file'),
-            'user_account_type' => Session::get('user_account_type')
+            'user_account_type' => Session::get('user_account_type'),
+            'group_name' => UserGroupModel::getGroupName(Session::get('user_account_type'))
         ));
     }
 
@@ -108,7 +109,9 @@ class UserController extends Controller
      */
     public function changeUserRole()
     {
-        $this->View->render('user/changeUserRole');
+        // A6: Gruppen vergibt nur noch der Admin (admin/index), kein Selbstwechsel mehr
+        Session::add('feedback_negative', Text::get('FEEDBACK_USER_GROUP_ONLY_ADMIN'));
+        Redirect::to('user/index');
     }
 
     /**
@@ -117,17 +120,9 @@ class UserController extends Controller
      */
     public function changeUserRole_action()
     {
-        if (Request::post('user_account_upgrade')) {
-            // "2" is quick & dirty account type 2, something like "premium user" maybe. you got the idea :)
-            UserRoleModel::changeUserRole(2);
-        }
-
-        if (Request::post('user_account_downgrade')) {
-            // "1" is quick & dirty account type 1, something like "basic user" maybe.
-            UserRoleModel::changeUserRole(1);
-        }
-
-        Redirect::to('user/changeUserRole');
+        // A6: Gruppen vergibt nur noch der Admin (admin/index), kein Selbstwechsel mehr
+        Session::add('feedback_negative', Text::get('FEEDBACK_USER_GROUP_ONLY_ADMIN'));
+        Redirect::to('user/index');
     }
 
     /**
