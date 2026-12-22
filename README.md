@@ -3,10 +3,8 @@
 Dieses Repository basiert auf dem PHP-Framework [HUGE](https://github.com/panique/huge) (MIT-Lizenz) und ist für PHP 8.4 / MySQL 8 angepasst.
 Wie man es einrichtet und was HUGE ursprünglich mitbringt, steht in [README_HUGE.md](README_HUGE.md).
 
-| Übung | Thema |
-|---|---|
-| [A5](#a5--benutzerregistrierung--admin) | Registrierung ohne Captcha, nur Admins legen Benutzer an |
-| [A6](#a6--benutzerverwaltung--jquery-datatables) | Benutzergruppen, Gruppe im Admin-Bereich wählen, Benutzerliste als DataTable |
+- [A5 – Benutzerregistrierung & Admin](#a5--benutzerregistrierung--admin)
+- [A6 – Benutzerverwaltung / jQuery DataTables](#a6--benutzerverwaltung--jquery-datatables)
 
 ## A5 – Benutzerregistrierung & Admin
 
@@ -184,205 +182,39 @@ Captcha und E-Mail-Verifikation sind aus der Registrierung entfernt, neue Benutz
 
 ### Aufgabenstellung
 
-In HUGE gibt es Benutzergruppen bisher nur über den Typ im Datenbankfeld `user_account_type`. Dazu soll eine eigene Tabelle angelegt werden, die die Gruppe definiert und ihr einen Namen gibt: Admin = 7, Gast = 1, normaler User = 2. Die Werte 3 bis 6 bleiben für spätere Gruppen frei.
+Für das Feld `user_account_type` sollte eine eigene Tabelle angelegt werden, welche den Gruppen einen Namen gibt (Admin = 7, Gast = 1, normaler User = 2, 3–6 frei). Der Admin sollte die Gruppe in seiner Benutzeransicht auswählen können, zudem sollte es eine Liste aller Benutzer und Gruppen als DataTable geben, welche jeder sieht, aber nichts ändern kann.
 
-In der Benutzeransicht des Admins soll die Gruppe auswählbar sein. Außerdem soll es eine neue Ansicht mit allen Benutzern und ihren Gruppen geben. Diese Ansicht sieht jeder, aber dort kann niemand etwas ändern. Die Liste wird mit jQuery und [DataTables](https://datatables.net/) umgesetzt.
+### Umsetzung
 
-### Lösung
+1. Tabelle `user_groups`:
 
-| Datei | Änderung |
-|---|---|
-| `_installation/04-create-table-user-groups.sql` | neue Tabelle `user_groups`, drei Gruppen, Fremdschlüssel von `users` |
-| `model/UserGroupModel.php` | neu: Gruppen lesen, Gruppenname, Gruppe eines Benutzers setzen |
-| `model/UserModel.php` | Benutzerliste holt die Gruppe per `LEFT JOIN` dazu |
-| `controller/AdminController.php` | Gruppen an die Ansicht übergeben, neue Aktion `changeUserGroup_action` |
-| `view/admin/index.php` | neue Spalte „Group“ mit Auswahlliste und „Save“ |
-| `controller/UsersController.php` | neu: Benutzerliste für alle angemeldeten Benutzer |
-| `view/users/index.php` | neu: Liste als DataTable (jQuery 3.7.1, DataTables 2.1.8) |
-| `view/_templates/header.php` | Menüpunkt „Users“ ergänzt, „Change account type“ entfernt |
-| `controller/UserController.php`, `view/user/index.php` | kein Selbstwechsel der Gruppe mehr, „My Account“ zeigt den Gruppennamen |
-| `config/texts.php` | Meldungen für den Gruppenwechsel |
+Die neue Tabelle (`application/_installation/04-create-table-user-groups.sql`) enthält die drei Gruppen, die `group_id` entspricht dabei dem Wert in `users.user_account_type`. Ein Fremdschlüssel sorgt dafür, dass ein Benutzer nur in einer Gruppe sein kann, die es auch gibt.
 
-#### 1. Tabelle für die Gruppen
+2. Gruppe im Admin-Bereich:
 
-**`_installation/04-create-table-user-groups.sql`**: Die neue Tabelle `user_groups` gibt jeder Gruppe einen Namen. `group_id` entspricht dem Wert in `users.user_account_type`.
+In der Admin-Ansicht gibt es eine neue Spalte „Group“ mit Auswahlliste und „Save“-Button. Die eigene Gruppe kann der Admin nicht ändern, da er sich sonst selbst aussperren könnte. Der alte Punkt „Change account type“, womit sich jeder selbst zum normalen User machen konnte, wurde gesperrt.
 
-Ein Fremdschlüssel sorgt dafür, dass jeder Benutzer in einer vorhandenen Gruppe ist. Versucht man in der Datenbank zum Beispiel `user_account_type = 5` zu setzen, lehnt MySQL das mit Fehler 1452 ab.
+3. Benutzerliste:
 
-```sql
-CREATE TABLE IF NOT EXISTS `huge`.`user_groups` (
- `group_id` tinyint(1) NOT NULL COMMENT 'entspricht users.user_account_type',
- `group_name` varchar(64) COLLATE utf8_unicode_ci NOT NULL COMMENT 'Anzeigename der Gruppe',
- PRIMARY KEY (`group_id`),
- UNIQUE KEY `group_name` (`group_name`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci COMMENT='Benutzergruppen';
-
-INSERT INTO `huge`.`user_groups` (`group_id`, `group_name`) VALUES
-  (1, 'Gast'),
-  (2, 'normaler User'),
-  (7, 'Admin');
-
-ALTER TABLE `huge`.`users`
-  ADD CONSTRAINT `fk_users_user_groups`
-  FOREIGN KEY (`user_account_type`) REFERENCES `huge`.`user_groups` (`group_id`)
-  ON UPDATE CASCADE;
-```
-
-Eine neue Gruppe, zum Beispiel 3, braucht nur eine neue Zeile in `user_groups`. Sie erscheint dann automatisch in der Auswahl des Admins.
-
-#### 2. Gruppe in der Admin-Ansicht auswählen
-
-**`model/UserModel.php` – `getPublicProfilesOfAllUsers()`**: Die Liste aller Benutzer holt die Gruppe gleich mit.
-
-```php
-$sql = "SELECT u.user_id, u.user_name, u.user_email, u.user_active, u.user_has_avatar, u.user_deleted,
-               u.user_account_type, g.group_name
-        FROM users u
-        LEFT JOIN user_groups g ON g.group_id = u.user_account_type
-        ORDER BY u.user_id";
-```
-
-**`view/admin/index.php`**: In jeder Zeile gibt es eine Auswahlliste mit allen Gruppen aus der Tabelle. Die aktuelle Gruppe ist vorausgewählt. Beim eigenen Konto ist die Liste gesperrt.
-
-```php
-<form action="<?= Config::get("URL"); ?>admin/changeUserGroup_action" method="post" class="group-form">
-    <input type="hidden" name="user_id" value="<?= $user->user_id; ?>" />
-    <select name="group_id" <?php if ($user->user_id == Session::get('user_id')) { ?> disabled <?php } ?>>
-        <?php foreach ($this->groups as $group) { ?>
-            <option value="<?= $group->group_id; ?>"
-                <?php if ($group->group_id == $user->user_account_type) { ?> selected <?php } ?>>
-                <?= $group->group_name; ?>
-            </option>
-        <?php } ?>
-    </select>
-    <input type="submit" value="Save" />
-</form>
-```
-
-**`controller/AdminController.php`**: Die neue Aktion liegt im Admin-Controller. Dessen Konstruktor prüft schon mit `Auth::checkAdminAuthentication()`, ob ein Admin angemeldet ist.
-
-```php
-public function changeUserGroup_action()
-{
-    UserGroupModel::setUserGroup(Request::post('user_id'), Request::post('group_id'));
-    Redirect::to("admin");
-}
-```
-
-**`model/UserGroupModel.php` – `setUserGroup()`**: Vor dem Speichern laufen drei Prüfungen:
-
-- Der Admin ändert nicht seine eigene Gruppe, sonst könnte er sich selbst aussperren.
-- Die Gruppe gibt es in `user_groups`.
-- Den Benutzer gibt es.
-
-Danach wird `session_id` geleert. HUGE meldet den Benutzer dadurch beim nächsten Seitenaufruf ab, und beim neuen Login kommt die neue Gruppe in seine Session.
-
-```php
-if ($userId == Session::get('user_id')) {
-    Session::add('feedback_negative', Text::get('FEEDBACK_USER_GROUP_CANT_CHANGE_OWN'));
-    return false;
-}
-if (!ctype_digit((string)$groupId) OR !self::groupExists($groupId)) {
-    Session::add('feedback_negative', Text::get('FEEDBACK_USER_GROUP_DOES_NOT_EXIST'));
-    return false;
-}
-...
-$query = $database->prepare("UPDATE users SET user_account_type = :group_id, session_id = NULL
-                             WHERE user_id = :user_id LIMIT 1");
-$query->execute(array(':group_id' => $groupId, ':user_id' => $userId));
-```
-
-**`controller/UserController.php`**: HUGE hatte unter „My Account“ den Punkt „Change account type“. Damit konnte jeder Benutzer selbst zwischen Typ 1 und 2 wechseln, also sich selbst vom Gast zum normalen User machen.
-
-Weil jetzt der Admin die Gruppen vergibt, sind der Menüpunkt und beide Aktionen gesperrt. Ein direkter Aufruf führt zurück zu „My Account“ mit dem Hinweis, dass nur ein Administrator die Gruppe ändern kann. „My Account“ zeigt jetzt den Gruppennamen statt nur der Zahl.
-
-#### 3. Benutzerliste für alle als DataTable
-
-**`controller/UsersController.php`**: Der Controller ist von der Admin-Ansicht abgeleitet. Statt der Admin-Prüfung steht im Konstruktor `Auth::checkAuthentication()`, die Liste sehen also alle angemeldeten Benutzer, egal in welcher Gruppe. Es gibt nur die Aktion `index`, also nichts, womit man etwas ändern könnte.
-
-```php
-class UsersController extends Controller
-{
-    public function __construct()
-    {
-        parent::__construct();
-        Auth::checkAuthentication();
-    }
-
-    public function index()
-    {
-        $this->View->render('users/index', array(
-            'users' => UserModel::getPublicProfilesOfAllUsers())
-        );
-    }
-}
-```
-
-**`view/users/index.php`**: Die Tabelle zeigt Id, Avatar, Benutzername, Gruppe, Aktivierung und Status. E-Mail-Adressen sind nicht dabei, die sieht nur der Admin.
-
-jQuery und DataTables kommen vom CDN, mit `integrity`-Prüfsumme. `$(document).ready()` macht die Tabelle erst zur DataTable, wenn die Seite geladen ist. DataTables bringt Suche, Sortierung und Seitenaufteilung mit. Die Avatar-Spalte ist von Sortierung und Suche ausgenommen.
-
-```html
-<link rel="stylesheet" href="https://cdn.datatables.net/2.1.8/css/dataTables.dataTables.min.css" ... />
-<script src="https://code.jquery.com/jquery-3.7.1.min.js" ...></script>
-<script src="https://cdn.datatables.net/2.1.8/js/dataTables.min.js" ...></script>
-...
-<table id="user-list" class="overview-table display">
-    <thead><tr><th>Id</th><th>Avatar</th><th>Username</th><th>Group</th><th>Activated ?</th><th>Status</th></tr></thead>
-    <tbody> ... eine Zeile pro Benutzer ... </tbody>
-</table>
-
-<script>
-    $(document).ready(function () {
-        $('#user-list').DataTable({
-            order: [[0, 'asc']],
-            pageLength: 10,
-            columnDefs: [
-                { targets: 1, orderable: false, searchable: false }
-            ]
-        });
-    });
-</script>
-```
-
-Im Menü steht für angemeldete Benutzer der neue Punkt „Users“.
+Unter „Users“ sieht jeder angemeldete Benutzer alle Benutzer mit ihrer Gruppe, natürlich ohne E-Mail-Adressen. jQuery und DataTables werden über ein CDN eingebunden, wodurch Suche, Sortierung und Seitenaufteilung automatisch dabei sind.
 
 ### Test
 
-Getestet wurde im Browser und zusätzlich mit `curl`. Alle geänderten Dateien sind mit `php -l` geprüft.
-
-| Fall | Ergebnis |
-|---|---|
-| Gast (nicht angemeldet) ruft `/users/index` auf | Umleitung auf `/login` |
-| Gast schickt direkt an `/admin/changeUserGroup_action` | Umleitung auf `/login`, nichts geändert |
-| `demo2` (Gruppe Gast) ruft `/users/index` auf | Liste mit allen 4 Benutzern und ihren Gruppen, keine E-Mail-Adressen |
-| `demo2` schickt an `/admin/changeUserGroup_action` | Umleitung auf `/login`, nichts geändert |
-| `demo2` ruft `/user/changeUserRole_action` auf | Hinweis „Your group can only be changed by an administrator.“, Gruppe bleibt Gast |
-| Admin öffnet `/admin/index` | Spalte „Group“ mit Auswahl, eigene Zeile gesperrt |
-| Admin setzt „maxmuster“ auf „normaler User“ | Erfolgsmeldung, in der Datenbank `user_account_type = 2`, „maxmuster“ wird abgemeldet |
-| Admin schickt eine nicht vorhandene Gruppe (5) | „This group does not exist.“ |
-| Admin ändert die eigene Gruppe per POST | „You can not change the group of your own account.“ |
-| Admin schickt eine nicht vorhandene Benutzer-ID (999) | „This user does not exist.“ |
-| `user_account_type = 5` direkt in MySQL setzen | abgelehnt vom Fremdschlüssel (Fehler 1452) |
-| Suche „Gast“ in der DataTable | 2 von 4 Einträgen |
+Getestet wurde im Browser sowie mit curl. Ohne Login wird man auf den Login weitergeleitet, normale Benutzer sehen die Liste, können aber nichts ändern, und nur der Admin kann Gruppen vergeben.
 
 ### Screenshots
 
 ![Admin wählt eine Gruppe aus](_pictures/a6/1-admin-gruppe-auswaehlen.jpg)
-*Abbildung 1: Admin-Ansicht mit der neuen Spalte „Group“. Für „maxmuster“ ist „normaler User“ ausgewählt. Die eigene Gruppe von „demo“ ist gesperrt.*
+*Abbildung 1: Admin-Ansicht mit der neuen Spalte „Group“.*
 
 ![Gruppe gespeichert](_pictures/a6/2-admin-gruppe-gespeichert.jpg)
-*Abbildung 2: Nach „Save“ erscheint die Erfolgsmeldung, „maxmuster“ ist jetzt „normaler User“.*
+*Abbildung 2: „maxmuster“ wurde auf „normaler User“ gesetzt.*
 
 ![Benutzerliste als DataTable](_pictures/a6/3-benutzerliste-datatable.jpg)
-*Abbildung 3: „maxmuster“ (kein Admin) öffnet „Users“: alle Benutzer mit Gruppe als DataTable, mit Suche, Sortierung und Seitenaufteilung. Im Menü gibt es kein „Admin“.*
+*Abbildung 3: Benutzerliste als DataTable aus Sicht von „maxmuster“.*
 
 ![Suche in der DataTable](_pictures/a6/4-benutzerliste-suche.jpg)
-*Abbildung 4: Die Suche „Gast“ filtert die Liste auf 2 von 4 Einträgen.*
+*Abbildung 4: Suche nach „Gast“.*
 
 ![Kein Selbstwechsel der Gruppe](_pictures/a6/5-kein-selbstwechsel.jpg)
-*Abbildung 5: Ruft ein Benutzer den alten Kontowechsel direkt auf, kommt er zurück zu „My Account“ mit dem Hinweis, dass nur ein Admin die Gruppe ändern kann. Darunter steht seine Gruppe mit Namen.*
-
-### Fazit
-
-Die Gruppen haben jetzt eine eigene Tabelle mit Namen, und der Fremdschlüssel verhindert Benutzer in nicht vorhandenen Gruppen. Nur der Admin kann die Gruppe eines Benutzers ändern, und zwar in seiner Benutzerliste. Alle angemeldeten Benutzer sehen eine reine Lese-Liste mit Benutzern und Gruppen, umgesetzt mit jQuery und DataTables.
+*Abbildung 5: Der alte Gruppenwechsel ist gesperrt.*
